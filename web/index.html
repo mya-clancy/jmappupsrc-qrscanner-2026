@@ -29,6 +29,7 @@
   <script src="https://unpkg.com/html5-qrcode"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
@@ -445,6 +446,12 @@
             <button onclick="activateAllMemberships()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow transition flex items-center justify-center gap-1.5 whitespace-nowrap" title="Activate all memberships">
               <i class="fa-solid fa-check-double"></i> Activate All
             </button>
+            <button onclick="promptDownloadAllIds()" class="px-3.5 py-2 rounded-xl bg-pup-gold hover:bg-yellow-500 text-black font-bold text-xs shadow transition flex items-center justify-center gap-1.5 whitespace-nowrap" title="Download all student ID passes as PNG in RAR">
+              <i class="fa-solid fa-file-zipper"></i> Download All (RAR)
+            </button>
+            <button onclick="convertToSecondSemester()" class="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow transition flex items-center justify-center gap-1.5 whitespace-nowrap" title="Convert all student cards to 2nd Semester">
+              <i class="fa-solid fa-calendar-days"></i> 2nd Semester
+            </button>
             <button onclick="openStudentModal()" class="px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 text-white font-bold text-xs shadow transition flex items-center justify-center gap-2 whitespace-nowrap">
               <i class="fa-solid fa-user-plus"></i> Add Student
             </button>
@@ -634,6 +641,42 @@
     </main>
   </div>
 
+
+  <!-- ==================== DOWNLOAD ALL IDS MODAL ==================== -->
+  <div id="modal-download-all" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-[#1A1A1A] max-w-md w-full rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-neutral-800 space-y-5 text-center">
+      <div class="flex justify-between items-center border-b border-slate-200 dark:border-neutral-800 pb-3">
+        <h3 class="font-bold text-lg text-black dark:text-white flex items-center gap-2">
+          <i class="fa-solid fa-file-zipper text-pup-gold"></i> Download All Student IDs (PNG in RAR)
+        </h3>
+        <button onclick="closeModal('modal-download-all')" class="w-8 h-8 rounded-full bg-white dark:bg-[#1A1A1A] text-slate-500 dark:text-slate-400 flex items-center justify-center hover:bg-slate-200 transition">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="py-4 space-y-3">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-pup-gold/20 text-pup-gold flex items-center justify-center text-2xl font-bold">
+          <i class="fa-solid fa-id-card"></i>
+        </div>
+        <p id="download-all-count" class="text-base font-extrabold text-slate-800 dark:text-slate-200">There are total of 0 students currently</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">All member passes will be rendered in high-resolution PNG format and packaged into a `.rar` archive.</p>
+
+        <div id="download-all-progress" class="hidden space-y-2 pt-2">
+          <div class="w-full bg-slate-200 dark:bg-neutral-800 rounded-full h-3 overflow-hidden">
+            <div id="download-all-progress-bar" class="bg-pup-gold h-3 rounded-full transition-all duration-200" style="width: 0%"></div>
+          </div>
+          <p id="download-all-progress-text" class="text-xs font-mono text-slate-600 dark:text-slate-400">Preparing export...</p>
+        </div>
+      </div>
+
+      <div id="download-all-btn" class="flex justify-end gap-2 border-t border-slate-200 dark:border-neutral-800 pt-4">
+        <button type="button" onclick="closeModal('modal-download-all')" class="px-4 py-2.5 rounded-xl text-slate-600 dark:text-slate-400 bg-white dark:bg-[#1A1A1A] font-bold text-xs hover:bg-slate-100 transition">Cancel</button>
+        <button type="button" onclick="startDownloadAllRar()" class="px-5 py-2.5 rounded-xl bg-pup-gold hover:bg-yellow-500 text-black font-extrabold text-xs shadow-md transition flex items-center gap-2">
+          <i class="fa-solid fa-download"></i> Download All as RAR (.rar)
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- ==================== MEMBER PASS ID CARD VIEW MODAL ==================== -->
   <div id="modal-id-card" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
