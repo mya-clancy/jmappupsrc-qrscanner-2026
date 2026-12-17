@@ -715,9 +715,6 @@
     </div>
   </div>
 
-  <!-- Offscreen stage for bulk ID card PNG rendering -->
-  <div id="id-render-stage" aria-hidden="true" style="position: fixed; left: -10000px; top: 0; width: 1013px; height: 638px; overflow: hidden; pointer-events: none; z-index: -1;"></div>
-
   <!-- ==================== MEMBER PASS ID CARD VIEW MODAL ==================== -->
   <div id="modal-id-card" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white dark:bg-[#1A1A1A] max-w-3xl w-full rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-neutral-800 relative space-y-6 overflow-y-auto max-h-[90vh]">
@@ -2545,11 +2542,50 @@
       openModal('modal-download-all');
     }
 
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function wrapCanvasText(ctx, text, maxWidth, maxLines = 2) {
+      const words = String(text || '').split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [''];
+      const lines = [];
+      let current = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const test = current + ' ' + words[i];
+        if (ctx.measureText(test).width <= maxWidth) {
+          current = test;
+        } else {
+          lines.push(current);
+          current = words[i];
+          if (lines.length === maxLines - 1) {
+            // Put remaining words on last line and trim if still too long
+            const rest = [current, ...words.slice(i + 1)].join(' ');
+            current = rest;
+            break;
+          }
+        }
+      }
+      lines.push(current);
+      if (lines.length > maxLines) lines.length = maxLines;
+      return lines;
+    }
+
     async function startDownloadAllRar() {
       const students = window.appState.students || [];
       if (students.length === 0) return;
 
-      if (typeof JSZip === 'undefined' || typeof html2canvas === 'undefined' || typeof QRious === 'undefined') {
+      if (typeof JSZip === 'undefined' || typeof QRious === 'undefined') {
         return alert("Export libraries are still loading or blocked. Please refresh the page and try again.");
       }
 
@@ -2557,48 +2593,25 @@
       const progressDiv = document.getElementById('download-all-progress');
       const progressBar = document.getElementById('download-all-progress-bar');
       const progressText = document.getElementById('download-all-progress-text');
-      const stage = document.getElementById('id-render-stage');
 
       if (btn) btn.classList.add('hidden');
       if (progressDiv) progressDiv.classList.remove('hidden');
 
       try {
         const zip = new JSZip();
-        const sourceCard = document.getElementById('printable-id-card');
-        if (!sourceCard || !stage) {
-          throw new Error("ID card template element not found.");
-        }
 
-        // Clone card into visible offscreen stage (html2canvas fails on display:none ancestors)
-        stage.innerHTML = '';
-        const cloneCard = sourceCard.cloneNode(true);
-        cloneCard.removeAttribute('id');
-        cloneCard.style.transform = 'none';
-        cloneCard.style.position = 'relative';
-        cloneCard.style.top = '0';
-        cloneCard.style.left = '0';
-        cloneCard.style.margin = '0';
-        cloneCard.style.width = '1013px';
-        cloneCard.style.height = '638px';
+        // Preload center emblem image once
+        const kappaImg = new Image();
+        kappaImg.crossOrigin = 'anonymous';
+        await new Promise(res => {
+          kappaImg.onload = () => res(true);
+          kappaImg.onerror = () => res(false);
+          kappaImg.src = 'jmap_kappa.png';
+        });
 
-        const nameEl = cloneCard.querySelector('#pass-card-name');
-        const idEl = cloneCard.querySelector('#pass-card-id');
-        const deptEl = cloneCard.querySelector('#pass-card-dept');
-        const badgeEl = cloneCard.querySelector('#pass-card-badge');
-        const qrCanvas = cloneCard.querySelector('#pass-card-qr');
-
-        // Remove duplicate IDs on cloned children
-        cloneCard.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
-        stage.appendChild(cloneCard);
-
-        // Wait for images (e.g. jmap_kappa.png) inside cloned card
-        const imgs = Array.from(cloneCard.querySelectorAll('img'));
-        await Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => {
-          img.onload = res;
-          img.onerror = res;
-        })));
-
-        const cloneQr = new QRious({
+        // Single reusable QR canvas and card canvas (zero DOM cloning / zero CSS re-parsing)
+        const qrCanvas = document.createElement('canvas');
+        const qrGen = new QRious({
           element: qrCanvas,
           size: 324,
           foreground: '#000000',
@@ -2606,48 +2619,169 @@
           level: 'H'
         });
 
+        const scale = 2; // 2026 x 1276 high-res PNG matching single-card export
+        const cardCanvas = document.createElement('canvas');
+        cardCanvas.width = 1013 * scale;
+        cardCanvas.height = 638 * scale;
+        const ctx = cardCanvas.getContext('2d', { alpha: false });
+
+        const sansFont = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        const monoFont = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+
         const usedNames = new Set();
 
         for (let i = 0; i < students.length; i++) {
           const s = students[i];
-          const rawId = s.studentId || s.docId;
+          const rawId = s.studentId || s.docId || '';
           const name = s.fullName || 'Student';
           const sem = s.activeSemester || '2026-2027 | 1st Semester';
           const dept = s.department || 'BSBA - Marketing Management';
-
-          if (nameEl) nameEl.innerText = name;
-          if (idEl) idEl.innerText = rawId;
-          if (deptEl) deptEl.innerText = dept;
-
           const isPaidAndActive = s.isMembershipPaid && !s.isExpired && s.membershipStatus !== 'EXPIRED';
-          if (badgeEl) {
-            if (isPaidAndActive) {
-              badgeEl.className = "id-pass-badge";
-              badgeEl.innerHTML = `<span>${sem}</span> • VALID MEMBER`;
-            } else {
-              badgeEl.className = "id-pass-badge pending";
-              badgeEl.innerHTML = `<span>${sem}</span> • PENDING DUES`;
-            }
+
+          // Generate QR code directly on offscreen canvas
+          qrGen.value = JSON.stringify({ studentId: rawId });
+
+          ctx.save();
+          ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+          // White outer background + rounded card clip
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, 1013, 638);
+
+          drawRoundedRectPath(ctx, 0, 0, 1013, 638, 40);
+          ctx.clip();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, 1013, 638);
+
+          // Header banner (#FFC107 + 4px #EA580C border)
+          ctx.fillStyle = '#FFC107';
+          ctx.fillRect(0, 0, 1013, 97);
+          ctx.fillStyle = '#EA580C';
+          ctx.fillRect(0, 97, 1013, 4);
+
+          ctx.fillStyle = '#000000';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.font = `800 22px ${sansFont}`;
+          ctx.fillText('JUNIOR MARKETING ASSOCIATION OF THE PHILIPPINES', 40, 25);
+          ctx.font = `600 14px ${sansFont}`;
+          ctx.fillText('PUP SANTA ROSA • OFFICIAL MEMBER PASS', 40, 56);
+
+          // Footer bar (3px #000000 top border)
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 589, 1013, 3);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 592, 1013, 46);
+
+          ctx.fillStyle = '#000000';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = `600 13px ${sansFont}`;
+          ctx.fillText('Junior Marketing Association of the Philippines - PUP Santa Rosa', 506.5, 615);
+
+          // Left student info column
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          const infoMaxW = 550;
+
+          // Member Name
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.font = `800 13px ${sansFont}`;
+          ctx.fillText('MEMBER NAME', 40, 134);
+          ctx.fillStyle = '#000000';
+          ctx.font = `800 26px ${sansFont}`;
+          const nameLines = wrapCanvasText(ctx, name, infoMaxW, 2);
+          nameLines.forEach((line, idx) => ctx.fillText(line, 40, 154 + idx * 31));
+
+          // Student ID
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.font = `800 13px ${sansFont}`;
+          ctx.fillText('STUDENT ID', 40, 246);
+          ctx.fillStyle = '#000000';
+          ctx.font = `800 26px ${monoFont}`;
+          ctx.fillText(rawId, 40, 266, infoMaxW);
+
+          // Program
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.font = `800 13px ${sansFont}`;
+          ctx.fillText('PROGRAM', 40, 352);
+          ctx.fillStyle = '#000000';
+          ctx.font = `800 26px ${sansFont}`;
+          const deptLines = wrapCanvasText(ctx, dept, infoMaxW, 2);
+          deptLines.forEach((line, idx) => ctx.fillText(line, 40, 372 + idx * 31));
+
+          // Valid Semester & Badge
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+          ctx.font = `800 13px ${sansFont}`;
+          ctx.fillText('VALID SEMESTER', 40, 464);
+
+          const badgeText = `${sem} • ${isPaidAndActive ? 'VALID MEMBER' : 'MEMBERSHIP EXPIRED'}`;
+          ctx.font = `500 18px ${sansFont}`;
+          const badgeW = Math.min(infoMaxW, ctx.measureText(badgeText).width + 36);
+          const badgeH = 38;
+          const badgeX = 40;
+          const badgeY = 486;
+
+          drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 8);
+          ctx.fillStyle = isPaidAndActive ? 'rgba(234, 88, 12, 0.1)' : 'rgba(245, 158, 11, 0.1)';
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isPaidAndActive ? '#EA580C' : '#F59E0B';
+          ctx.stroke();
+
+          ctx.fillStyle = isPaidAndActive ? '#EA580C' : '#F59E0B';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, badgeX + 18, badgeY + badgeH / 2 + 1, badgeW - 36);
+
+          // Right QR Code Box (344x344 at x=629, y=141)
+          const boxX = 629;
+          const boxY = 141;
+          const boxSize = 344;
+          drawRoundedRectPath(ctx, boxX + 1, boxY + 1, boxSize - 2, boxSize - 2, 15);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#000000';
+          ctx.stroke();
+
+          ctx.drawImage(qrCanvas, boxX + 10, boxY + 10, 324, 324);
+
+          // Center Kappa Logo (28% box over QR)
+          const logoBoxSize = 95;
+          const logoBoxX = boxX + (boxSize - logoBoxSize) / 2;
+          const logoBoxY = boxY + (boxSize - logoBoxSize) / 2;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(logoBoxX, logoBoxY, logoBoxSize, logoBoxSize);
+          if (kappaImg.naturalWidth > 0) {
+            const pad = 4;
+            const avail = logoBoxSize - pad * 2;
+            const ratio = Math.min(avail / kappaImg.naturalWidth, avail / kappaImg.naturalHeight);
+            const dw = kappaImg.naturalWidth * ratio;
+            const dh = kappaImg.naturalHeight * ratio;
+            ctx.drawImage(
+              kappaImg,
+              logoBoxX + (logoBoxSize - dw) / 2,
+              logoBoxY + (logoBoxSize - dh) / 2,
+              dw,
+              dh
+            );
           }
 
-          cloneQr.value = JSON.stringify({ studentId: rawId });
+          // SCAN TO VALIDATE label
+          ctx.fillStyle = '#000000';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.font = `800 14px ${sansFont}`;
+          ctx.fillText('SCAN TO VALIDATE', boxX + boxSize / 2, boxY + boxSize + 8);
 
-          // Let canvas & DOM paint
-          await new Promise(r => requestAnimationFrame(r));
+          ctx.restore();
 
-          const canvas = await html2canvas(cloneCard, {
-            scale: 2,
-            useCORS: true,
-            width: 1013,
-            height: 638,
-            backgroundColor: '#ffffff',
-            logging: false
-          });
-
-          let blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-          if (!blob) {
-            blob = dataURLtoBlob(canvas.toDataURL('image/png'));
-          }
+          // Convert directly to PNG bytes (Uint8Array) to keep RAM minimal across hundreds of cards
+          const blob = await new Promise(resolve => cardCanvas.toBlob(resolve, 'image/png'));
+          const pngBytes = blob
+            ? new Uint8Array(await blob.arrayBuffer())
+            : dataURLtoBlob(cardCanvas.toDataURL('image/png'));
 
           let baseName = formatFilename(name, rawId, sem, 'png');
           let finalName = baseName;
@@ -2656,21 +2790,23 @@
             finalName = baseName.replace(/\.png$/, `_${dupIdx++}.png`);
           }
           usedNames.add(finalName);
-          zip.file(finalName, blob);
+          zip.file(finalName, pngBytes);
 
-          const pct = Math.round(((i + 1) / students.length) * 100);
-          if (progressBar) progressBar.style.width = pct + '%';
-          if (progressText) progressText.innerText = `Generating PNG ${i + 1} of ${students.length} (${pct}%)`;
-
-          if (i % 3 === 0) {
+          // Update progress every 5 cards or on last card to avoid excessive DOM layout thrashing
+          if (i % 5 === 0 || i === students.length - 1) {
+            const pct = Math.round(((i + 1) / students.length) * 100);
+            if (progressBar) progressBar.style.width = pct + '%';
+            if (progressText) progressText.innerText = `Generating PNG ${i + 1} of ${students.length} (${pct}%)`;
             await new Promise(r => setTimeout(r, 0));
           }
         }
 
         if (progressText) progressText.innerText = "Packaging PNGs into .rar archive...";
-        await new Promise(r => setTimeout(r, 20));
+        await new Promise(r => setTimeout(r, 10));
 
-        const content = await zip.generateAsync({ type: "blob", compression: "STORE" });
+        const content = await zip.generateAsync({ type: "blob", compression: "STORE" }, (meta) => {
+          if (progressText) progressText.innerText = `Packaging .rar archive... ${Math.round(meta.percent)}%`;
+        });
         const url = URL.createObjectURL(content);
         const link = document.createElement('a');
         link.href = url;
@@ -2687,7 +2823,6 @@
         console.error("Error generating RAR archive:", err);
         alert("Failed to generate archive: " + err.message);
       } finally {
-        if (stage) stage.innerHTML = '';
         if (btn) btn.classList.remove('hidden');
         if (progressDiv) progressDiv.classList.add('hidden');
       }
