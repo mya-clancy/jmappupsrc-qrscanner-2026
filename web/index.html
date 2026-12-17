@@ -433,7 +433,7 @@
             <input type="text" id="search-roster" oninput="renderRoster()" placeholder="Search student name, ID, or department..." class="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 dark:border-neutral-700 bg-slate-50 dark:bg-[#222222] text-sm focus:outline-none focus:ring-2 focus:ring-orange-500">
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <select id="filter-payment" onchange="renderRoster()" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-neutral-700 bg-slate-50 dark:bg-[#222222] text-xs font-semibold focus:outline-none">
               <option value="ALL">All Statuses</option>
               <option value="PAID">Paid Only</option>
@@ -709,11 +709,14 @@
 
         <div class="flex justify-end gap-2 border-t border-slate-200 dark:border-neutral-800 pt-4 mt-4">
           <button type="button" onclick="closeModal('modal-change-sysm')" class="px-4 py-2 rounded-xl text-slate-600 dark:text-slate-400 bg-white dark:bg-[#1A1A1A]">Cancel</button>
-          <button type="submit" class="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold shadow">Apply to All Students</button>
+          <button type="submit" id="btn-apply-sysm" class="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold shadow">Apply to All Students</button>
         </div>
       </form>
     </div>
   </div>
+
+  <!-- Offscreen stage for bulk ID card PNG rendering -->
+  <div id="id-render-stage" aria-hidden="true" style="position: fixed; left: -10000px; top: 0; width: 1013px; height: 638px; overflow: hidden; pointer-events: none; z-index: -1;"></div>
 
   <!-- ==================== MEMBER PASS ID CARD VIEW MODAL ==================== -->
   <div id="modal-id-card" class="fixed inset-0 z-50 hidden bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1011,7 +1014,7 @@
     window.db = db;
 
     // State Storage
-    window.appState = {
+    window.appState = window.appState || {
       students: [],
       stores: [],
       vouchers: [],
@@ -1055,6 +1058,15 @@
   </script>
 
   <script>
+    window.appState = window.appState || {
+      students: [],
+      stores: [],
+      vouchers: [],
+      scanLogs: [],
+      redemptions: [],
+      userRole: null,
+      partnerData: null
+    };
     window.activeTab = 'roster';
     let tokenClient;
     
@@ -1161,11 +1173,11 @@
 
 
 
-    function formatFilename(name, id, semester) {
-        const cleanName = name.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-        const cleanId = id.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-        const cleanSem = semester.split('|')[0].trim().replace(/[^a-z0-9]/gi, '_').toLowerCase();
-        return `${cleanName}_${cleanId}_${cleanSem}.jpg`;
+    function formatFilename(name, id, semester, ext = 'jpg') {
+        const cleanName = (name || 'student').replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        const cleanId = (id || 'id').replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        const cleanSem = (semester || 'sem').split('|')[0].trim().replace(/[^a-z0-9]/gi, '_').toLowerCase();
+        return `${cleanName}_${cleanId}_${cleanSem}.${ext}`;
     }
 
     let isSaving = false;
@@ -1397,32 +1409,6 @@
       }
     }
 
-    function switchTab(tab) {
-      window.activeTab = tab;
-
-      document.querySelectorAll('.tab-view').forEach(el => el.classList.add('jmap-hidden'));
-      document.querySelectorAll('.nav-btn').forEach(btn => {
-        btn.classList.remove('text-black', 'dark:text-white', 'bg-white', 'dark:bg-[#1A1A1A]', 'font-extrabold', 'shadow-sm');
-        btn.classList.add('text-slate-500', 'dark:text-slate-400', 'hover:text-black', 'dark:hover:text-pup-gold');
-      });
-
-      const targetView = document.getElementById(`view-${tab}`);
-      const targetBtn = document.getElementById(`nav-tab-${tab}`);
-      
-      if (targetView) targetView.classList.remove('hidden', 'jmap-hidden');
-      if (targetBtn) {
-        targetBtn.classList.remove('text-slate-500', 'dark:text-slate-400', 'hover:text-black', 'dark:hover:text-pup-gold');
-        targetBtn.classList.add('text-black', 'dark:text-white', 'bg-white', 'dark:bg-[#1A1A1A]', 'font-extrabold', 'shadow-sm');
-      }
-
-      if (tab === 'roster') renderRoster();
-      if (tab === 'scanner') initScanner();
-      else if (html5QrcodeScanner) { html5QrcodeScanner.pause(true); }
-
-      if (tab === 'scans') renderScanLogs();
-      if (tab === 'stores') renderStores();
-      if (tab === 'vouchers') renderVouchers();
-    }
 
     function updateStats() {
       const students = window.appState.students || [];
@@ -1977,7 +1963,7 @@
         } else if (remaining <= 0) {
           actionBtn = `<button disabled class="px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-neutral-800 text-slate-500 font-bold text-xs cursor-not-allowed"><i class="fa-solid fa-check mr-1"></i> Claimed (${usedCount}/${maxCount})</button>`;
         } else {
-          actionBtn = `<button onclick="claimVoucher('${v.id}', '${studentId}', '${(student.fullName||'').replace(/'/g, "\'")}')" class="px-4 py-2 rounded-xl bg-pup-gold hover:bg-yellow-500 text-black font-extrabold text-xs shadow-md transition flex items-center gap-1.5">
+          actionBtn = `<button onclick="claimVoucher('${v.id}', '${studentId}', '${(student.fullName||'').replace(/'/g, "\\'")}')" class="px-4 py-2 rounded-xl bg-pup-gold hover:bg-yellow-500 text-black font-extrabold text-xs shadow-md transition flex items-center gap-1.5">
             <i class="fa-solid fa-gift"></i> Redeem (${remaining} left)
           </button>`;
         }
@@ -2545,6 +2531,239 @@
       }
     }
 
+    function promptDownloadAllIds() {
+      const students = window.appState.students || [];
+      const studentCount = students.length;
+      if (studentCount === 0) {
+        return alert("There are no student records found.");
+      }
+      document.getElementById('download-all-count').innerText = `There are total of ${studentCount} students currently`;
+      document.getElementById('download-all-progress').classList.add('hidden');
+      document.getElementById('download-all-progress-bar').style.width = '0%';
+      document.getElementById('download-all-progress-text').innerText = 'Preparing export...';
+      document.getElementById('download-all-btn').classList.remove('hidden');
+      openModal('modal-download-all');
+    }
+
+    async function startDownloadAllRar() {
+      const students = window.appState.students || [];
+      if (students.length === 0) return;
+
+      if (typeof JSZip === 'undefined' || typeof html2canvas === 'undefined' || typeof QRious === 'undefined') {
+        return alert("Export libraries are still loading or blocked. Please refresh the page and try again.");
+      }
+
+      const btn = document.getElementById('download-all-btn');
+      const progressDiv = document.getElementById('download-all-progress');
+      const progressBar = document.getElementById('download-all-progress-bar');
+      const progressText = document.getElementById('download-all-progress-text');
+      const stage = document.getElementById('id-render-stage');
+
+      if (btn) btn.classList.add('hidden');
+      if (progressDiv) progressDiv.classList.remove('hidden');
+
+      try {
+        const zip = new JSZip();
+        const sourceCard = document.getElementById('printable-id-card');
+        if (!sourceCard || !stage) {
+          throw new Error("ID card template element not found.");
+        }
+
+        // Clone card into visible offscreen stage (html2canvas fails on display:none ancestors)
+        stage.innerHTML = '';
+        const cloneCard = sourceCard.cloneNode(true);
+        cloneCard.removeAttribute('id');
+        cloneCard.style.transform = 'none';
+        cloneCard.style.position = 'relative';
+        cloneCard.style.top = '0';
+        cloneCard.style.left = '0';
+        cloneCard.style.margin = '0';
+        cloneCard.style.width = '1013px';
+        cloneCard.style.height = '638px';
+
+        const nameEl = cloneCard.querySelector('#pass-card-name');
+        const idEl = cloneCard.querySelector('#pass-card-id');
+        const deptEl = cloneCard.querySelector('#pass-card-dept');
+        const badgeEl = cloneCard.querySelector('#pass-card-badge');
+        const qrCanvas = cloneCard.querySelector('#pass-card-qr');
+
+        // Remove duplicate IDs on cloned children
+        cloneCard.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        stage.appendChild(cloneCard);
+
+        // Wait for images (e.g. jmap_kappa.png) inside cloned card
+        const imgs = Array.from(cloneCard.querySelectorAll('img'));
+        await Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => {
+          img.onload = res;
+          img.onerror = res;
+        })));
+
+        const cloneQr = new QRious({
+          element: qrCanvas,
+          size: 324,
+          foreground: '#000000',
+          background: '#FFFFFF',
+          level: 'H'
+        });
+
+        const usedNames = new Set();
+
+        for (let i = 0; i < students.length; i++) {
+          const s = students[i];
+          const rawId = s.studentId || s.docId;
+          const name = s.fullName || 'Student';
+          const sem = s.activeSemester || '2026-2027 | 1st Semester';
+          const dept = s.department || 'BSBA - Marketing Management';
+
+          if (nameEl) nameEl.innerText = name;
+          if (idEl) idEl.innerText = rawId;
+          if (deptEl) deptEl.innerText = dept;
+
+          const isPaidAndActive = s.isMembershipPaid && !s.isExpired && s.membershipStatus !== 'EXPIRED';
+          if (badgeEl) {
+            if (isPaidAndActive) {
+              badgeEl.className = "id-pass-badge";
+              badgeEl.innerHTML = `<span>${sem}</span> • VALID MEMBER`;
+            } else {
+              badgeEl.className = "id-pass-badge pending";
+              badgeEl.innerHTML = `<span>${sem}</span> • PENDING DUES`;
+            }
+          }
+
+          cloneQr.value = JSON.stringify({ studentId: rawId });
+
+          // Let canvas & DOM paint
+          await new Promise(r => requestAnimationFrame(r));
+
+          const canvas = await html2canvas(cloneCard, {
+            scale: 2,
+            useCORS: true,
+            width: 1013,
+            height: 638,
+            backgroundColor: '#ffffff',
+            logging: false
+          });
+
+          let blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          if (!blob) {
+            blob = dataURLtoBlob(canvas.toDataURL('image/png'));
+          }
+
+          let baseName = formatFilename(name, rawId, sem, 'png');
+          let finalName = baseName;
+          let dupIdx = 1;
+          while (usedNames.has(finalName)) {
+            finalName = baseName.replace(/\.png$/, `_${dupIdx++}.png`);
+          }
+          usedNames.add(finalName);
+          zip.file(finalName, blob);
+
+          const pct = Math.round(((i + 1) / students.length) * 100);
+          if (progressBar) progressBar.style.width = pct + '%';
+          if (progressText) progressText.innerText = `Generating PNG ${i + 1} of ${students.length} (${pct}%)`;
+
+          if (i % 3 === 0) {
+            await new Promise(r => setTimeout(r, 0));
+          }
+        }
+
+        if (progressText) progressText.innerText = "Packaging PNGs into .rar archive...";
+        await new Promise(r => setTimeout(r, 20));
+
+        const content = await zip.generateAsync({ type: "blob", compression: "STORE" });
+        const url = URL.createObjectURL(content);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `jmap_student_id_passes_${Date.now()}.rar`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+        setTimeout(() => {
+          closeModal('modal-download-all');
+        }, 800);
+      } catch (err) {
+        console.error("Error generating RAR archive:", err);
+        alert("Failed to generate archive: " + err.message);
+      } finally {
+        if (stage) stage.innerHTML = '';
+        if (btn) btn.classList.remove('hidden');
+        if (progressDiv) progressDiv.classList.add('hidden');
+      }
+    }
+
+    function openChangeSySemModal() {
+      const students = window.appState.students || [];
+      if (students.length === 0) {
+        return alert("No student records found.");
+      }
+      if (students[0].activeSemester) {
+        const parts = students[0].activeSemester.split('|');
+        if (parts.length > 0) {
+          const yr = parts[0].trim();
+          if (yr) document.getElementById('sysm-year-input').value = yr;
+        }
+        if (parts.length > 1) {
+          const semPart = parts[1].trim();
+          const semSel = document.getElementById('sysm-sem-select');
+          if (semSel && (semPart === '1st Semester' || semPart === '2nd Semester')) {
+            semSel.value = semPart;
+          }
+        }
+      }
+      openModal('modal-change-sysm');
+    }
+
+    async function applySySemToAll(e) {
+      e.preventDefault();
+      const yr = document.getElementById('sysm-year-input').value.trim();
+      const sem = document.getElementById('sysm-sem-select').value;
+      const newSemesterStr = `${yr} | ${sem}`;
+
+      const students = (window.appState.students || []).filter(s => s.docId);
+      if (students.length === 0) return;
+
+      if (!confirm(`Apply "${newSemesterStr}" to all ${students.length} students?`)) {
+        return;
+      }
+
+      const submitBtn = document.getElementById('btn-apply-sysm');
+      const origText = submitBtn ? submitBtn.innerText : 'Apply to All Students';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerText = 'Updating...';
+      }
+
+      try {
+        const { doc, writeBatch } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
+        const chunkSize = 450;
+        let count = 0;
+        for (let i = 0; i < students.length; i += chunkSize) {
+          const batch = writeBatch(window.db);
+          const chunk = students.slice(i, i + chunkSize);
+          for (const s of chunk) {
+            batch.set(doc(window.db, "students", s.docId), {
+              activeSemester: newSemesterStr,
+              updatedAt: Date.now()
+            }, { merge: true });
+            count++;
+          }
+          await batch.commit();
+        }
+        closeModal('modal-change-sysm');
+        alert(`Successfully updated active semester to "${newSemesterStr}" for all ${count} students!`);
+      } catch (err) {
+        console.error("Error applying SY/Sem:", err);
+        alert("Failed to update semester: " + err.message);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerText = origText;
+        }
+      }
+    }
+
     // Expose all handlers to global window scope
     window.switchLoginMode = switchLoginMode;
     window.handleAdminLogin = handleAdminLogin;
@@ -2555,7 +2774,13 @@
     window.toggleStudentStatus = toggleStudentStatus;
     window.expireAllMemberships = expireAllMemberships;
     window.activateAllMemberships = activateAllMemberships;
+    window.promptDownloadAllIds = promptDownloadAllIds;
+    window.startDownloadAllRar = startDownloadAllRar;
+    window.openChangeSySemModal = openChangeSySemModal;
+    window.applySySemToAll = applySySemToAll;
     window.viewMemberPass = viewMemberPass;
+    window.savePassLocal = savePassLocal;
+    window.savePassToDrive = savePassToDrive;
     window.initScanner = initScanner;
     window.resetScanner = resetScanner;
     window.onCameraChange = onCameraChange;
